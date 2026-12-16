@@ -146,23 +146,20 @@ class ManageVM(object):
         # name is limited to 31 chars
         if len(name) > 31:
             name = name[:31]
+        # never use an existing qube: the DispVM gets root in the target
+        dispvm = self.app.add_new_vm('DispVM',
+            template=appvmtpl,
+            label=appvmtpl.label,
+            name=name)
+        return_data = "NO RESULT"
         try:
-            dispvm = self.app.domains[name]
-        except KeyError:
-            dispvm = self.app.add_new_vm('DispVM',
-                template=appvmtpl,
-                label=appvmtpl.label,
-                name=name)
             dispvm.features['internal'] = True
             dispvm.features['gui'] = False
             dispvm.netvm = None
             dispvm.auto_cleanup = True
-        return_data = "NO RESULT"
-        try:
             qrexec_policy(dispvm.name, self.vm.name, True)
             initially_running = self.vm.is_running()
-            if not dispvm.is_running():
-                dispvm.start()
+            dispvm.start()
             # Workaround for https://github.com/saltstack/salt/issues/60003
             salt_fixup = b"""
 if [ -e /etc/fedora-release ]; then
@@ -242,8 +239,14 @@ fi
                 qrexec_policy(dispvm.name, self.vm.name, False)
                 try:
                     dispvm.kill()
-                except (qubesadmin.exc.QubesVMNotStartedError,
-                        qubesadmin.exc.QubesDaemonNoResponseError):
+                except qubesadmin.exc.QubesVMNotStartedError:
+                    # never started, so auto_cleanup won't remove it
+                    try:
+                        del self.app.domains[dispvm.name]
+                    except qubesadmin.exc.QubesVMNotHaltedError:
+                        # qubesd completed a start that was interrupted here
+                        pass
+                except qubesadmin.exc.QubesDaemonNoResponseError:
                     pass
             finally:
                 signal.pthread_sigmask(signal.SIG_UNBLOCK, EXIT_SIGNALS)
